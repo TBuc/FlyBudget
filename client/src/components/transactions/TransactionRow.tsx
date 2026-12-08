@@ -26,6 +26,8 @@ interface Props {
   accountLogo?: string | null;
   showAccountCol?: boolean;
   isSelected?: boolean;
+  isChecked?: boolean;
+  onCheck?: (e: React.MouseEvent) => void;
   onOpenDetail: (id: string) => void;
   onFilterCategory?: (catId: string) => void;
   onFilterSearch?: (search: string) => void;
@@ -44,6 +46,8 @@ export function TransactionRow({
   accountLogo,
   showAccountCol,
   isSelected,
+  isChecked,
+  onCheck,
   onOpenDetail,
   onFilterCategory,
   onFilterSearch,
@@ -107,6 +111,18 @@ export function TransactionRow({
         }}
         data-testid="transaction-row"
       >
+        {/* Checkbox */}
+        <div className="flex items-center mr-3 shrink-0" onClick={(e) => e.stopPropagation()}>
+          <input
+            type="checkbox"
+            checked={isChecked}
+            onClick={onCheck}
+            onChange={() => {}}
+            aria-label={`Select transaction on ${tx.date}`}
+            className="w-4 h-4 rounded border-border text-brand-600 focus:ring-brand-500 cursor-pointer"
+          />
+        </div>
+
         {/* Payee */}
         <div className="group/payee flex items-center gap-1 flex-[3] max-md:basis-full min-w-0 relative mr-3">
           <PayeeIcon

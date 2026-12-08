@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { Plus, Receipt, SearchX, Upload, Link2 } from 'lucide-react';
-import { useTransactions } from '../../hooks/useTransactions';
+import { Plus, Receipt, SearchX, Upload, Link2, ChevronDown, CheckSquare } from 'lucide-react';
+import { useTransactions, useUpdateTransaction, useDeleteTransaction } from '../../hooks/useTransactions';
 import { useCategories } from '../../hooks/useCategories';
 import { usePayees } from '../../hooks/usePayees';
 import { useAccounts } from '../../hooks/useAccounts';
@@ -11,6 +11,9 @@ import { TransactionRow } from './TransactionRow';
 import { TransactionCard } from './TransactionCard';
 import { WaitingTransactions } from './WaitingTransactions';
 import { TransferSuggestions } from './TransferSuggestions';
+import { EditCategoryModal } from './EditCategoryModal';
+import { DeleteTransactionsModal } from './DeleteTransactionsModal';
+import RowMenu, { type RowMenuItem } from '../ui/RowMenu';
 import { Modal } from '../ui/Modal';
 import { useIsPhone } from '../../hooks/useIsPhone';
 import { TransactionDetailPanel } from './TransactionDetailPanel';
@@ -65,9 +68,105 @@ export function TransactionTable({
     datePreset:
       categoryId || categoryIds?.length || categoryGroupId ? 'all' : DEFAULT_FILTERS.datePreset,
   }));
-  const [showAdd, setShowAdd] = useState(false);
-  const [detailId, setDetailId] = useState<string | null>(null);
-  const [showImport, setShowImport] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [lastCheckedId, setLastCheckedId] = useState<string | null>(null);
+  const [showEditCategoryModal, setShowEditCategoryModal] = useState(false);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [actionMessage, setActionMessage] = useState<string | null>(null);
+
+  const updateTx = useUpdateTransaction();
+  const deleteTx = useDeleteTransaction();
+
+  // Handle multi-selection with click & shift+click
+  function handleCheckboxClick(txId: string, e: React.MouseEvent) {
+    e.stopPropagation();
+    const isChecked = selectedIds.has(txId);
+    const newSet = new Set(selectedIds);
+
+    if (e.shiftKey && lastCheckedId) {
+      // Find all transaction IDs in current order
+      const allTxIds: string[] = [];
+      for (const group of groupedByDate) {
+        for (const t of group.txs) {
+          allTxIds.push(t.id);
+        }
+      }
+
+      const lastIdx = allTxIds.indexOf(lastCheckedId);
+      const currentIdx = allTxIds.indexOf(txId);
+
+      if (lastIdx !== -1 && currentIdx !== -1) {
+        const start = Math.min(lastIdx, currentIdx);
+        const end = Math.max(lastIdx, currentIdx);
+        for (let i = start; i <= end; i++) {
+          newSet.add(allTxIds[i]);
+        }
+      } else {
+        if (isChecked) newSet.delete(txId);
+        else newSet.add(txId);
+      }
+    } else {
+      if (isChecked) {
+        newSet.delete(txId);
+      } else {
+        newSet.add(txId);
+        setLastCheckedId(txId);
+      }
+    }
+
+    setSelectedIds(newSet);
+  }
+
+  const groupActionItems: RowMenuItem[] = [
+    {
+      label: 'Edit category',
+      onClick: () => setShowEditCategoryModal(true),
+    },
+    {
+      label: 'Delete',
+      danger: true,
+      onClick: () => setShowDeleteModal(true),
+    },
+  ];
+
+  async function handleBatchEditCategory(categoryId: string) {
+    const ids = Array.from(selectedIds);
+    let count = 0;
+    let categoryName = 'Selected Category';
+    for (const g of groups as CategoryGroup[]) {
+      for (const c of g.categories) {
+        if (c.id === categoryId) categoryName = c.name;
+      }
+    }
+
+    for (const id of ids) {
+      try {
+        await updateTx.mutateAsync({ id, data: { categoryId } });
+        count++;
+      } catch {
+        // continue
+      }
+    }
+    setSelectedIds(new Set());
+    setActionMessage(`${count} transactions moved to category '${categoryName}'`);
+    setTimeout(() => setActionMessage(null), 5000);
+  }
+
+  async function handleBatchDelete() {
+    const ids = Array.from(selectedIds);
+    let count = 0;
+    for (const id of ids) {
+      try {
+        await deleteTx.mutateAsync(id);
+        count++;
+      } catch {
+        // continue
+      }
+    }
+    setSelectedIds(new Set());
+    setActionMessage(`Deleted ${count} transactions`);
+    setTimeout(() => setActionMessage(null), 5000);
+  }
 
   const showAccountCol = !accountId;
 
@@ -263,28 +362,48 @@ export function TransactionTable({
         externalRange={from && to ? `${formatDay(from)} – ${formatDay(to)}` : undefined}
       />
       <div className="px-4 py-2 border-b border-border-light bg-surface flex flex-wrap gap-2 justify-between items-center">
-        <span className="text-xs text-text-tertiary">{transactions.length} transactions</span>
-        {accountId && (
-          <div className="flex items-center gap-2">
-            <Button variant="secondary" size="sm" onClick={() => setShowImport(true)}>
-              <Upload size={13} /> Import CSV
-            </Button>
-            <Button
-              size="sm"
-              disabled={!newTx.allowed}
-              title={
-                !newTx.allowed
-                  ? 'Saving is paused until FlyBudget reconnects'
-                  : newTx.onDevice
-                    ? 'Saved on this device and sent when FlyBudget reconnects'
-                    : undefined
+        <div className="flex items-center gap-3">
+          <span className="text-xs text-text-tertiary">{transactions.length} transactions</span>
+          {actionMessage && (
+            <span className="text-xs font-medium text-brand-700 bg-brand-50 px-2.5 py-1 rounded-md border border-brand-200">
+              {actionMessage}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          <div className={selectedIds.size === 0 ? 'opacity-50 pointer-events-none' : ''}>
+            <RowMenu
+              label="Group actions"
+              items={groupActionItems}
+              trigger={
+                <span className="flex items-center gap-1.5 text-sm">
+                  Group actions ({selectedIds.size}) <ChevronDown size={14} />
+                </span>
               }
-              onClick={startAdd}
-            >
-              <Plus size={13} /> Add Transaction
-            </Button>
+            />
           </div>
-        )}
+          {accountId && (
+            <>
+              <Button variant="secondary" size="sm" onClick={() => setShowImport(true)}>
+                <Upload size={13} /> Import CSV
+              </Button>
+              <Button
+                size="sm"
+                disabled={!newTx.allowed}
+                title={
+                  !newTx.allowed
+                    ? 'Saving is paused until FlyBudget reconnects'
+                    : newTx.onDevice
+                      ? 'Saved on this device and sent when FlyBudget reconnects'
+                      : undefined
+                }
+                onClick={startAdd}
+              >
+                <Plus size={13} /> Add Transaction
+              </Button>
+            </>
+          )}
+        </div>
       </div>
 
       <div className="flex-1 flex overflow-hidden">
@@ -434,6 +553,8 @@ export function TransactionTable({
                         }
                         showAccountCol={showAccountCol}
                         isSelected={detailId === tx.id}
+                        isChecked={selectedIds.has(tx.id)}
+                        onCheck={(e) => handleCheckboxClick(tx.id, e)}
                         onOpenDetail={setDetailId}
                         onFilterCategory={(catId) =>
                           setFilters((f) => ({ ...f, categoryId: catId, datePreset: 'all' }))
@@ -509,6 +630,21 @@ export function TransactionTable({
           accountId={accountId}
         />
       )}
+
+      <EditCategoryModal
+        isOpen={showEditCategoryModal}
+        count={selectedIds.size}
+        groups={groups as CategoryGroup[]}
+        onClose={() => setShowEditCategoryModal(false)}
+        onConfirm={handleBatchEditCategory}
+      />
+
+      <DeleteTransactionsModal
+        isOpen={showDeleteModal}
+        count={selectedIds.size}
+        onClose={() => setShowDeleteModal(false)}
+        onConfirm={handleBatchDelete}
+      />
 
       {panelMounted &&
         panelTx &&
